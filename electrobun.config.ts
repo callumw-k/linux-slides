@@ -18,10 +18,13 @@ export default {
       bundleCEF: true,
     },
     linux: {
-      bundleCEF: true,
+      bundleCEF: false,
     },
     win: {
       bundleCEF: true,
     },
+  },
+  runtime: {
+    exitOnLastWindowClosed: false,
   },
 } satisfies ElectrobunConfig;

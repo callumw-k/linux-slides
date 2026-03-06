@@ -2,7 +2,13 @@ import { Electroview } from "electrobun/view";
 import type { AppRPCSchema } from "../shared/rpcSchema";
 
 const rpc = Electroview.defineRPC<AppRPCSchema>({
-  handlers: {},
+  handlers: {
+    messages: {
+      sinkInputsChanged: () => {
+        window.dispatchEvent(new CustomEvent("sinkInputsChanged"));
+      },
+    },
+  },
 });
 
 let _electroview: Electroview<typeof rpc> | null = null;

@@ -1,4 +1,4 @@
-import { BrowserView, BrowserWindow, Updater } from "electrobun/bun";
+import { BrowserView, BrowserWindow, Tray, Updater } from "electrobun/bun";
 import type { AppRPCSchema, SinkInput } from "../shared/rpcSchema";
 
 const DEV_SERVER_PORT = 5173;
@@ -22,12 +22,15 @@ async function getMainViewUrl(): Promise<string> {
 }
 
 async function runPactl(...args: string[]): Promise<string> {
+  console.log("[pactl] running:", args.join(" "));
   const proc = Bun.spawn(["pactl", ...args], {
     stdout: "pipe",
     stderr: "pipe",
   });
-  await proc.exited;
-  return new Response(proc.stdout).text();
+  const exitCode = await proc.exited;
+  const output = await new Response(proc.stdout).text();
+  console.log("[pactl] exit:", exitCode, "output length:", output.length);
+  return output;
 }
 
 function parseSinkInputs(output: string): SinkInput[] {
@@ -45,7 +48,10 @@ function parseSinkInputs(output: string): SinkInput[] {
     const nameMatch = block.match(/application\.name\s*=\s*"([^"]+)"/);
     const name = nameMatch ? nameMatch[1] : `Sink Input #${index}`;
 
-    inputs.push({ index, name, volume });
+    const mediaNameMatch = block.match(/media\.name\s*=\s*"([^"]+)"/);
+    const mediaName = mediaNameMatch ? mediaNameMatch[1] : null;
+
+    inputs.push({ index, name, mediaName, volume });
   }
 
   return inputs;
@@ -55,29 +61,75 @@ const rpc = BrowserView.defineRPC<AppRPCSchema>({
   handlers: {
     requests: {
       listSinkInputs: async () => {
+        console.log("[rpc] listSinkInputs called");
         const output = await runPactl("list", "sink-inputs");
-        return parseSinkInputs(output);
+        const result = parseSinkInputs(output);
+        console.log("[rpc] listSinkInputs returning", result.length, "inputs");
+        return result;
       },
       setSinkInputVolume: async ({ index, volume }) => {
+        console.log("[rpc] setSinkInputVolume called", { index, volume });
         await runPactl("set-sink-input-volume", String(index), `${volume}%`);
+        console.log("[rpc] setSinkInputVolume done");
       },
+      quit: () => process.exit(0),
     },
   },
 });
 
+async function watchSinkInputs() {
+  const proc = Bun.spawn(["pactl", "subscribe"], { stdout: "pipe" });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const line = decoder.decode(value);
+    if (line.includes("sink-input") && (line.includes("'new'") || line.includes("'remove'"))) {
+      rpc.send.sinkInputsChanged();
+    }
+  }
+}
+
+watchSinkInputs();
+
 const url = await getMainViewUrl();
 
-const mainWindow = new BrowserWindow({
-  title: "Audio Mixer",
-  url,
-  renderer: "cef",
-  frame: {
-    width: 900,
-    height: 700,
-    x: 200,
-    y: 200,
-  },
-  rpc,
+let activeWindow: BrowserWindow | null = null;
+
+function openWindow() {
+  if (activeWindow) {
+    activeWindow.show();
+    return;
+  }
+  activeWindow = new BrowserWindow({
+    title: "Audio Mixer",
+    url,
+    frame: { width: 900, height: 700, x: 200, y: 200 },
+    rpc,
+  });
+  activeWindow.on("close", () => {
+    activeWindow = null;
+  });
+}
+
+const tray = new Tray({ title: "Audio Mixer" });
+tray.setMenu([
+  { label: "Open Audio Mixer", action: "open" },
+  { type: "separator" },
+  { label: "Quit", action: "quit" },
+]);
+
+tray.on("tray-clicked", (event: any) => {
+  const action = event?.data?.action;
+  if (action === "quit") {
+    process.exit(0);
+  } else if (action === "open") {
+    openWindow();
+  }
 });
+
+openWindow();
 
 console.log("Audio mixer app started!");
