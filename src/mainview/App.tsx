@@ -25,7 +25,6 @@ function App() {
   const [inputs, setInputs] = useState<SinkInput[]>([]);
   const [loading, setLoading] = useState(true);
   const inputsRef = useRef<SinkInput[]>([]);
-  const volumeTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const refresh = useCallback(async (showLoading = false) => {
@@ -56,22 +55,13 @@ function App() {
     return () => window.removeEventListener("sinkInputsChanged", handler);
   }, [refresh]);
 
-  const sendVolume = (index: number, volume: number) => {
-    const existing = volumeTimers.current.get(index);
-    if (existing) clearTimeout(existing);
-    volumeTimers.current.set(index, setTimeout(() => {
-      volumeTimers.current.delete(index);
-      getElectroview().rpc?.request.setSinkInputVolume({ index, volume });
-    }, 50));
-  };
-
   const setVolume = (index: number, volume: number) => {
     setInputs((prev) => {
       const next = prev.map((i) => (i.index === index ? { ...i, volume } : i));
       inputsRef.current = next;
       return next;
     });
-    sendVolume(index, volume);
+    getElectroview().rpc?.request.setSinkInputVolume({ index, volume });
   };
 
   const setGroupVolume = (group: AppGroup, volume: number) => {
@@ -80,7 +70,7 @@ function App() {
       inputsRef.current = next;
       return next;
     });
-    group.inputs.forEach((i) => sendVolume(i.index, volume));
+    group.inputs.forEach((i) => getElectroview().rpc?.request.setSinkInputVolume({ index: i.index, volume }));
   };
 
   const toggleExpanded = (name: string) => {
